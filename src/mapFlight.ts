@@ -1,0 +1,373 @@
+import {
+  Map as LibreMap,
+  LngLat,
+  MercatorCoordinate,
+  type CustomLayerInterface,
+} from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import * as T from 'three'
+import { advance, cameraAngles } from './flightGeo'
+import { flightStyle } from './mapStyle'
+import { Player, bindInput } from './Player'
+import { Character } from './Character'
+import { Ambience } from './Audio'
+import { Environment, type Settings } from './Environment'
+import { projection, type Region } from './geo'
+import { dispose, features } from './world'
+import { surroundings } from './registry'
+
+export function mountFlight(
+  container: HTMLDivElement,
+  world: Region,
+  settings: Settings,
+  player: Player,
+  report: (text: string) => void,
+  pause: () => void,
+) {
+  const map = new LibreMap({
+    container,
+    style: flightStyle(),
+    center: [world.place.lon, world.place.lat],
+    zoom: 15.5,
+    pitch: 46,
+    maxPitch: 80,
+    maxZoom: 22,
+    centerClampedToGround: true,
+    interactive: false,
+    canvasContextAttributes: { antialias: false },
+    pixelRatio: Math.min(devicePixelRatio, settings.quality),
+    maxTileCacheSize: 100,
+    attributionControl: { compact: false },
+  })
+  map.setVerticalFieldOfView(55)
+  map.getCanvas().style.transition = 'filter .5s'
+  const canvas = map.getCanvas()
+  const input = new AbortController()
+  const opts = { signal: input.signal }
+  bindInput(canvas, player, input.signal)
+  const scene = new T.Scene(),
+    camera = new T.Camera(),
+    character = new Character()
+  const env = new Environment(scene)
+  scene.background = null
+  scene.add(character.model)
+  const empty = new T.Group()
+  const items = features(world)
+  let previousSky = ''
+  const origin = projection(world.place)
+  let near = surroundings(items, 0, 0)
+  let audio: Ambience | undefined, renderer: T.WebGLRenderer | undefined
+  let position = { lat: world.place.lat, lon: world.place.lon }
+  let ground = world.floor?.(0, 0) ?? 0
+  let elevationReady = false,
+    started = false,
+    firstFrame = true,
+    tiles = 0,
+    failed = false
+  let last = performance.now(),
+    lastInfo = -Infinity,
+    lastColor = -Infinity
+  let bearing = 0,
+    pitch = 66
+  function reset() {
+    Object.assign(player, new Player())
+    player.pitch = -0.32
+    position = { lat: world.place.lat, lon: world.place.lon }
+    ground = world.floor?.(0, 0) ?? 0
+    player.position.set(0, ground + 70, 0)
+    firstFrame = true
+    elevationReady = false
+    lastInfo = -Infinity
+  }
+  reset()
+  const layer: CustomLayerInterface = {
+    id: 'skyroam',
+    type: 'custom',
+    renderingMode: '3d',
+    onAdd(_, gl) {
+      renderer = new T.WebGLRenderer({
+        canvas,
+        context: gl as WebGL2RenderingContext,
+      })
+      renderer.autoClear = false
+    },
+    render(_, args) {
+      if (!renderer || !started) return
+      // Local east, up, south axes in MapLibre's normalized Mercator space.
+      // The player stays at local zero to avoid precision loss over long trips.
+      const anchor = MercatorCoordinate.fromLngLat(
+        [position.lon, position.lat],
+        ground,
+      )
+      const unit = anchor.meterInMercatorCoordinateUnits()
+      const model = new T.Matrix4()
+        .makeTranslation(anchor.x, anchor.y, anchor.z)
+        .scale(new T.Vector3(unit, -unit, unit))
+        .multiply(new T.Matrix4().makeRotationX(Math.PI / 2))
+      camera.updateMatrixWorld()
+      camera.projectionMatrix
+        .fromArray(args.defaultProjectionData.mainMatrix)
+        .multiply(model)
+        .multiply(camera.matrixWorld)
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+      renderer.resetState()
+      renderer.render(scene, camera)
+      renderer.resetState()
+    },
+    onRemove() {
+      renderer?.dispose()
+      renderer = undefined
+    },
+  }
+  map.on('error', () => {
+    failed = true
+    if (!started) report('Some tiles unavailable. Try the regional view.')
+  })
+  map.on('sourcedata', (e) => {
+    if (e.sourceId === 'osm' && e.tile) tiles++
+  })
+  map.on('style.load', () => {
+    if (!map.getLayer(layer.id)) map.addLayer(layer)
+  })
+  function stop() {
+    player.active = false
+    player.keys.clear()
+    if (document.pointerLockElement === canvas) document.exitPointerLock()
+    void audio?.context.suspend()
+    pause()
+  }
+  window.addEventListener(
+    'blur',
+    () => {
+      if (player.active) stop()
+    },
+    opts,
+  )
+  document.addEventListener(
+    'pointerlockchange',
+    () => {
+      if (player.active && !document.pointerLockElement) stop()
+    },
+    opts,
+  )
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!player.active || e.repeat) return
+      if (e.code === 'Escape' || e.code === 'KeyP') stop()
+      if (e.code === 'KeyV' && player.mode > 1) player.mode = 0
+    },
+    opts,
+  )
+
+  function update() {
+    if (!started) {
+      if (!failed) report(tiles ? '' : 'Loading map tiles…')
+      return
+    }
+    if (!player.active) return
+    const now = performance.now(),
+      dt = Math.min(0.12, (now - last) / 1000)
+    last = now
+    player.update(dt, ground)
+    position = advance(position, player.position.x, player.position.z)
+    player.position.x = player.position.z = 0
+    const local = origin.local(position)
+    const dem = map.queryTerrainElevation([position.lon, position.lat])
+    // MapLibre may return zero while its DEM source is still loading.
+    if (
+      dem !== null &&
+      Number.isFinite(dem) &&
+      (dem !== 0 ||
+        (!world.floor && map.isSourceLoaded('heights')) ||
+        (elevationReady &&
+          Math.abs(ground) < 10 &&
+          map.isSourceLoaded('heights')))
+    ) {
+      if (!elevationReady || Math.abs(dem - ground) > 20)
+        player.position.y += dem - ground
+      ground = dem
+      elevationReady = true
+    }
+    player.position.y = Math.max(player.position.y, ground + 1.2)
+    const agl = player.position.y - ground
+    const first = player.mode === 1
+    character.update(player, dt, agl)
+    character.model.position.y = agl
+    character.model.visible = !first
+    const weight = firstFrame ? 1 : 1 - Math.exp(-12 * dt)
+    const angles = cameraAngles(
+      player.heading,
+      bearing,
+      pitch,
+      player.pitch,
+      weight,
+    )
+    bearing = angles.bearing
+    pitch = angles.pitch
+    firstFrame = false
+    const angle = T.MathUtils.degToRad(bearing),
+      tilt = T.MathUtils.degToRad(pitch)
+    const direction = new T.Vector3(
+      Math.sin(angle) * Math.sin(tilt),
+      -Math.cos(tilt),
+      -Math.cos(angle) * Math.sin(tilt),
+    )
+    const boom = first ? 0 : 8 + player.velocity.length() * 0.045
+    camera.position
+      .set(0, agl + (first ? 0.62 : 1.45), 0)
+      .addScaledVector(direction, -boom)
+    camera.lookAt(camera.position.clone().add(direction))
+    const localMap = projection(position)
+    const eye = localMap.geo(camera.position.x, camera.position.z)
+    const aim = camera.position.clone().addScaledVector(direction, 125)
+    const target = localMap.geo(aim.x, aim.z)
+    // A short virtual sightline keeps the near clipping plane behind the avatar.
+    const options = map.calculateCameraOptionsFromTo(
+      new LngLat(eye.lon, eye.lat),
+      ground + camera.position.y,
+      new LngLat(target.lon, target.lat),
+      ground + aim.y,
+    )
+    if (!map.getLayer('buildings')) {
+      map.triggerRepaint()
+      return
+    }
+    if (
+      map.getCenter().distanceTo(options.center as LngLat) > 0.005 ||
+      Math.abs(map.getPitch() - pitch) > 0.005 ||
+      Math.abs(map.getCameraTargetElevation() - (options.elevation ?? 0)) >
+        0.005
+    )
+      map.jumpTo(options)
+    else map.triggerRepaint()
+    if (now - lastInfo > 500) {
+      lastInfo = now
+      near = surroundings(items, local.x, local.z)
+      const visible = map.getLayer('buildings')
+        ? map.queryRenderedFeatures({
+            layers: ['buildings', 'water', 'cover', 'districts', 'roads'],
+          })
+        : []
+      let buildings = 0
+      for (const feature of visible) {
+        if (feature.layer.id === 'buildings') buildings++
+        if (feature.layer.id === 'water')
+          near.water = Math.max(near.water, 0.35)
+        if (feature.properties.class === 'wood')
+          near.trees = Math.max(near.trees, 0.35)
+        if (feature.properties.class === 'farmland')
+          near.fields = Math.max(near.fields, 0.35)
+      }
+      near.city = Math.max(near.city, Math.min(0.7, buildings / 100))
+      report(
+        [
+          position.lat.toFixed(5) +
+            '   ' +
+            position.lon.toFixed(5) +
+            '   ' +
+            Math.round(player.heading) +
+            '°',
+          Math.round(player.velocity.length() * 3.6) +
+            ' km/h   ' +
+            agl.toFixed(1) +
+            ' m AGL   ' +
+            (elevationReady
+              ? '~' + Math.round(player.position.y) + ' m ASL'
+              : world.floor
+                ? 'Local DEM'
+                : 'Elevation pending'),
+          (first ? 'First person' : 'Follow') +
+            (player.hover ? ' · Hover' : '') +
+            ' · ' +
+            settings.weather +
+            ' · ' +
+            Math.floor(settings.time) +
+            ':' +
+            String(Math.floor((settings.time % 1) * 60)).padStart(2, '0'),
+          failed
+            ? 'Some tiles unavailable · regional view available'
+            : !tiles
+              ? 'Loading map tiles…'
+              : !document.pointerLockElement
+                ? 'Drag to steer'
+                : '',
+        ].join('\n'),
+      )
+    }
+    env.urban = near.city
+    env.nature = near.trees
+    env.update(dt, new T.Vector3(0, agl, 0), settings, scene, empty)
+    audio?.update(player, agl, near, env, settings)
+    if (now - lastColor > 500 && map.getLayer('buildings')) {
+      lastColor = now
+      canvas.style.filter =
+        'brightness(' +
+        (1 - env.night * 0.59 - env.rain * 0.12) +
+        ') contrast(' +
+        (1 - env.fog * 0.36) +
+        ')'
+      const skyKey = [
+        env.sky.getHexString(),
+        env.fog.toFixed(2),
+        settings.time.toFixed(1),
+      ].join('/')
+      if (skyKey === previousSky) return
+      previousSky = skyKey
+      map.setSky({
+        'sky-color': '#' + env.sky.getHexString(),
+        'fog-color': '#' + env.sky.getHexString(),
+        'horizon-color': '#' + env.sky.getHexString(),
+        'fog-ground-blend': 0.3 + env.fog * 0.6,
+        'sky-horizon-blend': 0.5,
+        'horizon-fog-blend': 0.5,
+      })
+      map.setLight({
+        anchor: 'map',
+        position: [1.5, settings.time * 15, 40],
+        intensity: 0.35 + 0.3 * env.night,
+        color: env.night > 0.5 ? '#8fa8cb' : '#fff2da',
+      })
+    }
+  }
+  map.on('render', update)
+  return {
+    start() {
+      map.setCenterClampedToGround(false)
+      started = player.active = true
+      last = performance.now()
+      if (window.AudioContext) {
+        audio ??= new Ambience()
+        void audio.context.resume()
+      }
+      canvas.requestPointerLock()?.catch(() => {})
+      map.triggerRepaint()
+    },
+    stop,
+    reset,
+    preview() {
+      reset()
+      started = false
+      canvas.style.filter = ''
+      map.setCenterClampedToGround(true)
+      map.jumpTo({
+        center: [position.lon, position.lat],
+        pitch: 46,
+        bearing: 0,
+        zoom: 15.5,
+      })
+    },
+    resize() {
+      map.setPixelRatio(Math.min(devicePixelRatio, settings.quality))
+    },
+    dispose() {
+      input.abort()
+      map.off('render', update)
+      map.remove()
+      renderer?.dispose()
+      audio?.dispose()
+      env.dispose()
+      dispose(character.model)
+    },
+  }
+}
