@@ -15,6 +15,8 @@ import { Environment, type Settings } from './Environment'
 import { projection, type Region } from './geo'
 import { dispose, features } from './world'
 import { surroundings } from './registry'
+import type { GeographicalRenderingProvider } from './providers'
+import type { DiagnosticsReporter, FlightDiagnostics } from './diagnostics'
 
 export function mountFlight(
   container: HTMLDivElement,
@@ -23,10 +25,12 @@ export function mountFlight(
   player: Player,
   report: (text: string) => void,
   pause: () => void,
+  reportDiagnostics: DiagnosticsReporter,
+  provider: GeographicalRenderingProvider,
 ) {
   const map = new LibreMap({
     container,
-    style: flightStyle(),
+    style: flightStyle(provider),
     center: [world.place.lon, world.place.lat],
     zoom: 15.5,
     pitch: 46,
@@ -62,8 +66,11 @@ export function mountFlight(
   let elevationReady = false,
     started = false,
     firstFrame = true,
-    tiles = 0,
-    failed = false
+    vectorTiles = 0,
+    imageryTiles = 0,
+    terrainTiles = 0,
+    failedRequests = 0,
+    lastError = ''
   let last = performance.now(),
     lastInfo = -Infinity,
     lastColor = -Infinity
@@ -119,13 +126,37 @@ export function mountFlight(
       renderer = undefined
     },
   }
-  map.on('error', () => {
-    failed = true
-    if (!started) report('Some tiles unavailable. Try the regional view.')
+  function diagnostics(): FlightDiagnostics {
+    const satellite = provider.mode === 'satellite'
+    return {
+      imageryProvider: satellite ? provider.label : 'None (vector basemap)',
+      terrainProvider: 'Mapzen Terrarium / AWS elevation tiles',
+      latitude: position.lat,
+      longitude: position.lon,
+      imageryTiles,
+      terrainTiles,
+      vectorTiles,
+      failedRequests,
+      fallbackActive: provider.fallback,
+      photorealisticAvailable: false,
+      imageryReady: satellite && map.isSourceLoaded('imagery'),
+      terrainReady: map.isSourceLoaded('heights') && elevationReady,
+      lastError,
+    }
+  }
+  map.on('error', (event) => {
+    failedRequests++
+    lastError = event.error?.message || 'Map tile request failed'
+    reportDiagnostics(diagnostics())
+    if (!started) report('Geographical tile request failed: ' + lastError)
   })
   map.on('sourcedata', (e) => {
-    if (e.sourceId === 'osm' && e.tile) tiles++
+    if (!e.tile) return
+    if (e.sourceId === 'osm') vectorTiles++
+    if (e.sourceId === 'imagery') imageryTiles++
+    if (e.sourceId === 'heights') terrainTiles++
   })
+  map.on('idle', () => reportDiagnostics(diagnostics()))
   map.on('style.load', () => {
     if (!map.getLayer(layer.id)) map.addLayer(layer)
   })
@@ -162,7 +193,8 @@ export function mountFlight(
 
   function update() {
     if (!started) {
-      if (!failed) report(tiles ? '' : 'Loading map tiles…')
+      if (!failedRequests)
+        report(vectorTiles || imageryTiles ? '' : 'Loading map tiles…')
       return
     }
     if (!player.active) return
@@ -260,6 +292,7 @@ export function mountFlight(
           near.fields = Math.max(near.fields, 0.35)
       }
       near.city = Math.max(near.city, Math.min(0.7, buildings / 100))
+      reportDiagnostics(diagnostics())
       report(
         [
           position.lat.toFixed(5) +
@@ -285,9 +318,10 @@ export function mountFlight(
             Math.floor(settings.time) +
             ':' +
             String(Math.floor((settings.time % 1) * 60)).padStart(2, '0'),
-          failed
-            ? 'Some tiles unavailable · regional view available'
-            : !tiles
+          provider.label + ' · ' + provider.geometry,
+          failedRequests
+            ? `${failedRequests} geographical request(s) failed · no fictional fallback`
+            : !(vectorTiles || imageryTiles)
               ? 'Loading map tiles…'
               : !document.pointerLockElement
                 ? 'Drag to steer'
@@ -301,6 +335,8 @@ export function mountFlight(
     audio?.update(player, agl, near, env, settings)
     if (now - lastColor > 500 && map.getLayer('buildings')) {
       lastColor = now
+      // Satellite pixels stay visible at every time of day. Night is a visual
+      // filter only; it never swaps in procedural/vector ground.
       canvas.style.filter =
         'brightness(' +
         (1 - env.night * 0.59 - env.rain * 0.12) +

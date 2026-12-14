@@ -3,6 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { projection, type Region } from './geo.ts'
 
 import { classify, inside as within, surfaceColors } from './registry.ts'
+import { maharashtraProfile, featureSeed } from './regionalScenery.ts'
+import { SceneryMaterialLibrary } from './sceneryMaterials.ts'
 export type Tags = Record<string, string>
 type Path = T.Vector2[]
 export type Feature = {
@@ -125,8 +127,11 @@ export function generate(
   all = items,
   detail = 2,
   defaultHeight = 7,
+  sharedMaterials?: SceneryMaterialLibrary,
 ) {
   const group = new T.Group()
+  const materials = sharedMaterials ?? new SceneryMaterialLibrary()
+  if (!sharedMaterials) group.userData.materialLibrary = materials
   const batches = new Map<string, T.BufferGeometry[]>()
   function batch(name: string, geometry: T.BufferGeometry) {
     if (!batches.has(name)) batches.set(name, [])
@@ -183,13 +188,14 @@ export function generate(
       continue
     }
     if (closed(path) && building(t)) {
+      const profile = maharashtraProfile(t, id)
       const shape = new T.Shape(path)
       shape.holes = holes.map((h) => new T.Path(h))
       const base = floor(center.x, center.y)
       const bottom = Number(t.min_height) || 0
       const top = Math.max(bottom + 1, Math.min(900, height(t, defaultHeight)))
       const pitched =
-        ['gabled', 'hipped', 'pyramidal'].includes(t['roof:shape']) &&
+        ['gabled', 'hipped', 'pyramidal'].includes(profile.roofShape) &&
         path.length === 5 &&
         !holes.length
       const rise = pitched
@@ -204,9 +210,7 @@ export function generate(
       // Local shape Y maps to world Z. Extrusion points down from the roof.
       walls.rotateX(Math.PI / 2).translate(0, high + eaves, 0)
       batch(
-        t.amenity
-          ? '#e5aa78'
-          : ['#e4d4bd', '#dac6ae', '#f2e3cd', '#c5c9c6'][id % 4],
+        profile.wall,
         walls,
       )
       if (rise) {
@@ -219,9 +223,9 @@ export function generate(
         const left = a.clone().lerp(b, 0.5),
           right = d.clone().lerp(c, 0.5)
         const inset =
-          t['roof:shape'] === 'hipped'
+          profile.roofShape === 'hipped'
             ? 0.2
-            : t['roof:shape'] === 'pyramidal'
+            : profile.roofShape === 'pyramidal'
               ? 0.5
               : 0
         const vertices = [
@@ -247,14 +251,38 @@ export function generate(
           ),
         )
         roof.computeVertexNormals()
-        batch('#a1583c', roof)
+        batch(profile.roof, roof)
       } else if (detail > 0)
         batch(
-          '#a98f7e',
+          profile.roof,
           new T.ShapeGeometry(shape)
             .rotateX(Math.PI / 2)
             .translate(0, high + top + 0.04, 0),
         )
+      if (!rise && detail === 2 && profile.parapet)
+        for (let i = 1; i < path.length; i++) {
+          const a = path[i - 1],
+            b = path[i],
+            len = a.distanceTo(b),
+            yaw = -Math.atan2(b.y - a.y, b.x - a.x)
+          batch(
+            'cement',
+            new T.BoxGeometry(len, 0.7, 0.18)
+              .rotateY(yaw)
+              .translate((a.x + b.x) / 2, high + top + 0.37, (a.y + b.y) / 2),
+          )
+        }
+      if (!rise && detail === 2 && profile.waterTank) {
+        const tankHeight = 1.5 + (featureSeed(id) % 4) * 0.15
+        batch(
+          '#384d57',
+          new T.CylinderGeometry(0.75, 0.8, tankHeight, 10).translate(
+            center.x,
+            high + top + tankHeight / 2 + 0.12,
+            center.y,
+          ),
+        )
+      }
       if (detail === 2)
         for (let i = 1; i < path.length; i++) {
           const a = path[i - 1],
@@ -289,14 +317,25 @@ export function generate(
                 j,
                 (window.attributes.uv.getX(j) * len) / 3,
               )
-            batch(
-              'windows',
+              const seedOffset = (featureSeed(id) % 997) / 997
+              for (let j = 0; j < 4; j++) {
+                window.attributes.uv.setX(
+                  j,
+                  window.attributes.uv.getX(j) + seedOffset,
+                )
+                window.attributes.uv.setY(
+                  j,
+                  window.attributes.uv.getY(j) + h / 3.2,
+                )
+              }
+              batch(
+              'facade',
               window.translate(
                 (a.x + b.x) / 2 + (0.05 * (b.y - a.y)) / len,
                 high + h,
                 (a.y + b.y) / 2 - (0.05 * (b.x - a.x)) / len,
               ),
-            )
+              )
           }
         }
     } else if (
@@ -335,6 +374,29 @@ export function generate(
           width / 2,
         )
         const length = a.distanceTo(b)
+        const unpaved = ['gravel', 'ground', 'dirt', 'unpaved', 'sand'].includes(
+          t.surface,
+        )
+        if (kind === 'road' && detail === 2 && width >= 6 && !unpaved) {
+          const angle = -Math.atan2(tangent.y, tangent.x)
+          for (let d = 2; d < length - 1; d += 8) {
+            const dash = Math.min(4, length - d)
+            const point = a.clone().addScaledVector(tangent, d + dash / 2)
+            const mark = new T.BoxGeometry(dash, 0.025, 0.12)
+              .rotateY(angle)
+              .translate(point.x, 0, point.y)
+            const vertices = mark.attributes.position
+            for (let k = 0; k < vertices.count; k++)
+              vertices.setY(
+                k,
+                vertices.getY(k) +
+                  floor(vertices.getX(k), vertices.getZ(k)) +
+                  lift +
+                  0.035,
+              )
+            batch('#ddd4b7', mark)
+          }
+        }
         if (kind === 'rail' && detail > 0 && length > 0) {
           const angle = -Math.atan2(tangent.y, tangent.x)
           for (const offset of [-0.72, 0.72]) {
@@ -348,7 +410,7 @@ export function generate(
             const v = track.attributes.position
             for (let k = 0; k < v.count; k++)
               v.setY(k, v.getY(k) + floor(v.getX(k), v.getZ(k)) + lift + 0.1)
-            batch('#494745', track)
+            batch('metal', track)
           }
         }
         const steps = Math.ceil(length / 5)
@@ -388,14 +450,14 @@ export function generate(
         water(t)
           ? 'water'
           : t.railway
-            ? '#654e41'
+            ? 'railbed'
             : ['gravel', 'ground', 'dirt', 'unpaved', 'sand'].includes(
                   t.surface,
                 )
-              ? '#b79970'
+              ? 'dirt'
               : width < 3
-                ? '#c8bda8'
-                : '#737982',
+                ? 'road-concrete'
+                : 'asphalt',
         strip,
       )
     } else if (closed(path) && kind in surfaceColors) {
@@ -423,52 +485,134 @@ export function generate(
     }
   }
   for (const [name, parts] of batches) {
-    const material = new T.MeshStandardMaterial({
-      color:
-        name === 'lights'
-          ? '#fff3d7'
-          : name === 'windows'
-            ? '#526572'
-            : name === 'water'
-              ? '#388eba'
-              : name,
-      side: T.DoubleSide,
+    // Semantic material batching combines extrusions, custom roof triangles and
+    // primitive details. Normalize index layouts before merging them.
+    const normalized = parts.map((part) => {
+      const geometry = part.index ? part.toNonIndexed() : part.clone()
+      if (!geometry.getAttribute('normal')) geometry.computeVertexNormals()
+      if (!geometry.getAttribute('uv'))
+        geometry.setAttribute(
+          'uv',
+          new T.Float32BufferAttribute(
+            new Float32Array(geometry.getAttribute('position').count * 2),
+            2,
+          ),
+        )
+      for (const attribute of Object.keys(geometry.attributes))
+        if (!['position', 'normal', 'uv'].includes(attribute))
+          geometry.deleteAttribute(attribute)
+      return geometry
     })
-    if (name === 'windows') {
-      const pixels = new Uint8Array([
-        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 145, 145,
-        145, 255,
-      ])
-      const texture = new T.DataTexture(pixels, 4, 1)
-      texture.wrapS = T.RepeatWrapping
-      texture.needsUpdate = true
-      material.map = texture
+    const geometry = mergeGeometries(normalized)
+    if (!geometry) {
+      parts.forEach((part) => part.dispose())
+      normalized.forEach((part) => part.dispose())
+      continue
     }
-    const mesh = new T.Mesh(mergeGeometries(parts), material)
-    mesh.castShadow = detail === 2 && name.startsWith('#') && name !== '#737982'
+    const material =
+      name === 'facade'
+        ? materials.facade()
+        : name === 'lights'
+          ? new T.MeshStandardMaterial({
+              color: '#fff3d7',
+              emissive: '#fff3d7',
+              emissiveIntensity: 0,
+            })
+          : name === 'water'
+            ? new T.MeshStandardMaterial({
+                color: '#286f86',
+                roughness: 0.22,
+                metalness: 0.08,
+                transparent: true,
+                opacity: 0.88,
+                side: T.DoubleSide,
+              })
+            : materials.surface(name)
+    const mesh = new T.Mesh(geometry, material)
+    mesh.userData.sharedMaterial = name !== 'lights' && name !== 'water'
+    mesh.castShadow = detail === 2 && !['asphalt', 'road-concrete', 'dirt', 'water', 'facade'].includes(name)
     mesh.receiveShadow = true
     mesh.name = name
     group.add(mesh)
     parts.forEach((p) => p.dispose())
+    normalized.forEach((part) => part.dispose())
+  }
+  function nearLine(point: T.Vector2, path: Path, limit: number) {
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1],
+        b = path[i],
+        segment = b.clone().sub(a),
+        lengthSq = segment.lengthSq()
+      const amount = lengthSq
+        ? T.MathUtils.clamp(point.clone().sub(a).dot(segment) / lengthSq, 0, 1)
+        : 0
+      if (point.distanceTo(a.clone().addScaledVector(segment, amount)) < limit)
+        return true
+    }
+    return false
   }
   const safe = trees.filter(
-    (p) => !all.some((f) => (building(f.t) || water(f.t)) && inside(p, f.path)),
+    (p) =>
+      !all.some((f) => {
+        const kind = classify(f.t, f.path.length === 1)
+        return (
+          ((building(f.t) || water(f.t)) && inside(p, f.path)) ||
+          ((kind === 'road' || kind === 'rail') && nearLine(p, f.path, 3.2))
+        )
+      }),
   )
   if (safe.length) {
     const foliage = new T.InstancedMesh(
-      new T.ConeGeometry(2, 6, 7),
-      new T.MeshStandardMaterial({ color: 0x337549 }),
+      new T.IcosahedronGeometry(1, 1),
+      materials.surface('foliage'),
       safe.length,
     )
-    safe.forEach((p, i) =>
+    const trunks = new T.InstancedMesh(
+      new T.CylinderGeometry(0.16, 0.28, 1, 6),
+      materials.surface('wood'),
+      safe.length,
+    )
+    const quaternion = new T.Quaternion()
+    safe.forEach((p, i) => {
+      const seed = featureSeed(
+        Math.floor(p.x * 17) ^ Math.floor(p.y * 31) ^ i,
+      )
+      const height = 4.5 + (seed % 35) / 10
+      const width = height * (seed % 9 === 0 ? 0.24 : 0.34)
       foliage.setMatrixAt(
         i,
-        new T.Matrix4().makeTranslation(p.x, floor(p.x, p.y) + 3, p.y),
-      ),
-    )
+        new T.Matrix4().compose(
+          new T.Vector3(p.x, floor(p.x, p.y) + height * 0.72, p.y),
+          quaternion,
+          new T.Vector3(width, height * 0.38, width),
+        ),
+      )
+      foliage.setColorAt(
+        i,
+        new T.Color(
+          seed % 3 === 0
+            ? 0x436f3d
+            : seed % 3 === 1
+              ? 0x2d6942
+              : 0x557a3b,
+        ),
+      )
+      trunks.setMatrixAt(
+        i,
+        new T.Matrix4().compose(
+          new T.Vector3(p.x, floor(p.x, p.y) + height * 0.35, p.y),
+          quaternion,
+          new T.Vector3(1, height * 0.7, 1),
+        ),
+      )
+    })
     foliage.castShadow = detail === 2
+    foliage.userData.sharedMaterial = true
     foliage.name = 'trees'
-    group.add(foliage)
+    trunks.castShadow = detail === 2
+    trunks.userData.sharedMaterial = true
+    trunks.name = 'tree-trunks'
+    group.add(trunks, foliage)
   }
   return group
 }
@@ -478,9 +622,12 @@ export function dispose(group: T.Object3D) {
     if (o instanceof T.Mesh) {
       if (o instanceof T.InstancedMesh) o.dispose()
       o.geometry.dispose()
-      o.material.map?.dispose()
-      o.material.dispose()
+      if (!o.userData.sharedMaterial) {
+        o.material.map?.dispose()
+        o.material.dispose()
+      }
     }
   })
   group.removeFromParent()
+  ;(group.userData.materialLibrary as SceneryMaterialLibrary | undefined)?.dispose()
 }

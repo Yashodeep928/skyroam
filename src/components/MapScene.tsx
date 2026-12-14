@@ -4,17 +4,25 @@ import { Player } from '../Player'
 import { defaults } from '../Environment'
 import type { Region } from '../geo'
 import Options from './Settings'
+import { mountPhotorealFlight } from '../photorealFlight'
+import {
+  Photorealistic3DTilesProvider,
+  type ProviderSelection,
+} from '../providers'
+import type { FlightDiagnostics } from '../diagnostics'
 
 export default function MapScene({
   world,
   menu,
   message,
   offline,
+  selection,
 }: {
   world: Region
   menu: ReactNode
   message: string
   offline: () => void
+  selection: ProviderSelection
 }) {
   const host = useRef<HTMLDivElement>(null)
   const flight = useRef<ReturnType<typeof mountFlight> | null>(null)
@@ -23,15 +31,45 @@ export default function MapScene({
   const [screen, setScreen] = useState<'start' | 'flight' | 'pause'>('start')
   const [status, setStatus] = useState('')
   const [hidden, hide] = useState(false)
+  const [diagnostics, setDiagnostics] = useState<FlightDiagnostics>(() => ({
+    imageryProvider: selection.provider.label,
+    terrainProvider: 'Loading real DEM…',
+    latitude: world.place.lat,
+    longitude: world.place.lon,
+    imageryTiles: 0,
+    terrainTiles: 0,
+    vectorTiles: 0,
+    failedRequests: 0,
+    fallbackActive:
+      selection.requested !== 'auto' &&
+      selection.requested !== selection.provider.mode,
+    photorealisticAvailable: false,
+    imageryReady: false,
+    terrainReady: false,
+    lastError: '',
+  }))
   useEffect(() => {
-    const session = mountFlight(
+    const provider = selection.provider
+    const args = [
       host.current!,
       world,
       settings,
       player,
       setStatus,
       () => setScreen('pause'),
-    )
+      (next: FlightDiagnostics) =>
+        setDiagnostics({
+          ...next,
+          fallbackActive:
+            next.fallbackActive ||
+            (selection.requested !== 'auto' &&
+              selection.requested !== selection.provider.mode),
+        }),
+    ] as const
+    const session =
+      provider instanceof Photorealistic3DTilesProvider
+        ? mountPhotorealFlight(...args, provider)
+        : mountFlight(...args, provider)
     flight.current = session
     function toggle(e: KeyboardEvent) {
       if (player.active && e.code === 'KeyU' && !e.repeat) hide((v) => !v)
@@ -42,7 +80,7 @@ export default function MapScene({
       flight.current = null
       session.dispose()
     }
-  }, [player, settings, world])
+  }, [player, selection, settings, world])
   function start() {
     flight.current?.start()
     setScreen('flight')
@@ -59,14 +97,20 @@ export default function MapScene({
             SkyRoam
           </h1>
           <p className="mt-4 text-xl">{world.place.name}</p>
-          <p className="text-sm">
-            OSM vector tiles · Estimated building heights
+          <p className="text-sm">{selection.provider.label}</p>
+          <p className="text-xs opacity-80">
+            Geometry: {selection.provider.geometry}
           </p>
           {menu}
           <p className="text-xs mt-2" role="status">
             {status}
           </p>
           <p role="status">{message}</p>
+          {selection.notice && (
+            <p className="mt-2 max-w-lg text-sm text-amber-200" role="status">
+              {selection.notice}
+            </p>
+          )}
           <button
             className="primary mt-5 self-start"
             disabled={message === 'Loading region…'}
@@ -81,7 +125,7 @@ export default function MapScene({
             className="mt-2 self-start text-sm underline"
             onClick={offline}
           >
-            Use regional Three.js view
+            Use procedural regional view (not satellite)
           </button>
         </section>
       )}
@@ -116,7 +160,7 @@ export default function MapScene({
             >
               Change location
             </button>
-            <button onClick={offline}>Regional Three.js view</button>
+            <button onClick={offline}>Procedural regional view</button>
             <button
               onClick={() =>
                 document.fullscreenElement
@@ -133,6 +177,38 @@ export default function MapScene({
             streaming
             resize={() => flight.current?.resize()}
           />
+        </aside>
+      )}
+      {!hidden && (
+        <aside className="pointer-events-none absolute right-3 bottom-3 z-20 w-80 max-w-[calc(100%-1.5rem)] rounded-lg border border-white/20 bg-slate-950/85 p-3 font-mono text-[11px] leading-5 text-slate-100 shadow-xl">
+          <p className="mb-1 font-sans text-xs font-semibold uppercase tracking-[.18em] text-cyan-200">
+            Geographical data diagnostics
+          </p>
+          <p>Imagery: {diagnostics.imageryProvider}</p>
+          <p>Terrain: {diagnostics.terrainProvider}</p>
+          <p>
+            Position: {diagnostics.latitude.toFixed(5)}, {' '}
+            {diagnostics.longitude.toFixed(5)}
+          </p>
+          <p>
+            Tile events: imagery {diagnostics.imageryTiles} · DEM {' '}
+            {diagnostics.terrainTiles} · OSM {diagnostics.vectorTiles}
+          </p>
+          <p>
+            Ready: imagery {diagnostics.imageryReady ? 'yes' : 'no'} · terrain {' '}
+            {diagnostics.terrainReady ? 'yes' : 'no'}
+          </p>
+          <p>
+            Failed requests: {diagnostics.failedRequests} · fallback {' '}
+            {diagnostics.fallbackActive ? 'ACTIVE' : 'off'}
+          </p>
+          <p>
+            Photoreal mesh: {' '}
+            {diagnostics.photorealisticAvailable ? 'available' : 'not available'}
+          </p>
+          {diagnostics.lastError && (
+            <p className="mt-1 text-red-300">Last error: {diagnostics.lastError}</p>
+          )}
         </aside>
       )}
     </main>

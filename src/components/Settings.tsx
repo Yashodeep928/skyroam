@@ -116,6 +116,19 @@ export default function Options({
         Mute
       </label>
       <h3>Graphics</h3>
+      {!streaming && (
+        <label>
+          Scenery detail{' '}
+          <select
+            defaultValue={s.sceneryQuality}
+            onChange={(e) => (s.sceneryQuality = e.target.value)}
+          >
+            <option>Low</option>
+            <option>Medium</option>
+            <option>High</option>
+          </select>
+        </label>
+      )}
       {slider(
         'Pixel ratio cap',
         s.quality,

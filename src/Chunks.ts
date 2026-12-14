@@ -3,6 +3,7 @@ import { dispose, generate, type Feature, type Floor } from './world.ts'
 
 import { classify, surfaceColors } from './registry.ts'
 import { terrain } from './terrain.ts'
+import { SceneryMaterialLibrary } from './sceneryMaterials.ts'
 
 export const size = 192
 export const chunk = (value: number) => Math.floor(value / size + 0.5)
@@ -29,6 +30,7 @@ function clip(path: T.Vector2[], cx: number, cz: number) {
 }
 export class Chunks {
   root = new T.Group()
+  materials = new SceneryMaterialLibrary()
   active = new Map<string, T.Group>()
   buckets = new Map<string, Feature[]>()
   queue: {
@@ -41,6 +43,7 @@ export class Chunks {
   last = ''
   failed = false
   obstacles: T.Object3D[] = []
+  baseline = false
   constructor(items: Feature[]) {
     const add = (f: Feature) => {
       const key = chunk(f.center.x) + ',' + chunk(f.center.y)
@@ -110,10 +113,11 @@ export class Chunks {
     r: number,
     floor: Floor,
     items: Feature[],
+    quality = 2,
   ) {
     const x = chunk(p.x),
       z = chunk(p.z)
-    const center = [x, z, r].join(',')
+    const center = [x, z, r, quality].join(',')
     if (this.last !== center) {
       this.last = center
       this.queue = []
@@ -122,7 +126,7 @@ export class Chunks {
         for (let j = z - r; j <= z + r; j++) {
           const key = i + ',' + j
           const d = Math.max(Math.abs(i - x), Math.abs(j - z))
-          const detail = d <= 1 ? 2 : d < r ? 1 : 0
+          const detail = Math.min(quality, d <= 1 ? 2 : d < r ? 1 : 0)
           needed.add(key)
           if (this.active.get(key)?.userData.detail !== detail) {
             const priority =
@@ -158,6 +162,8 @@ export class Chunks {
         floor,
         items,
         detail,
+        7,
+        this.materials,
       )
       group.add(objects)
       // Keep the tile origin explicit for future region rebasing.
@@ -171,6 +177,7 @@ export class Chunks {
     if (old) dispose(old)
     this.active.set(key, group)
     this.root.add(group)
+    this.applyComparison(group)
     this.obstacles = []
     this.root.traverse((obj) => {
       if (
@@ -181,8 +188,31 @@ export class Chunks {
         this.obstacles.push(obj)
     })
   }
+  private applyComparison(root: T.Object3D) {
+    const detailOnly = new Set([
+      'facade',
+      'terracotta',
+      'corrugated-metal',
+      'cement',
+      'trees',
+      'tree-trunks',
+      '#384d57',
+      '#ddd4b7',
+    ])
+    root.traverse((object) => {
+      if (object instanceof T.Mesh && detailOnly.has(object.name))
+        object.visible = !this.baseline
+    })
+  }
+  setBaseline(enabled: boolean) {
+    if (this.baseline === enabled) return
+    this.baseline = enabled
+    this.materials.setBaseline(enabled)
+    this.applyComparison(this.root)
+  }
   dispose() {
     dispose(this.root)
+    this.materials.dispose()
     this.active.clear()
     this.queue = []
     this.obstacles = []

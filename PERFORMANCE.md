@@ -2,6 +2,13 @@
 
 For streaming performance and test limits see [the flight trial](RENDERERS.md).
 
+Photorealistic mode uses renderer-driven screen-space error and frustum
+selection with hard caps of 180 cached tiles and 384 MiB of downloaded tile
+resources. These are safety ceilings, not target steady-state use. Coarser LOD
+remains visible when the cache is full. Satellite and Standard modes keep
+MapLibre's 100-tile cache. All modes dispose renderer, tile, audio, weather and
+character resources when their React scene unmounts.
+
 ## Regional Three.js view
 
 The default three-cell radius keeps up to 49 active 192 m cells. Radius two
@@ -21,6 +28,12 @@ measure GPU memory. Dense cells, raycasts, draw calls and parsing can stall
 the main thread. Headless software WebGL is unsuitable for desktop FPS claims.
 Vite warns about the main bundle size. Profile on hardware before splitting
 modules, moving generation to workers or adding buffer pools.
+
+The enhanced slice keeps one shared procedural material/texture set per world.
+Facade windows are shader cells on batched wall planes rather than individual
+window meshes. Trunks and canopies use two instanced draw groups per chunk.
+High detail adds roof furniture and lane marks only nearby; Medium omits those
+details and Low keeps basic extrusions and surfaces.
 
 For global delivery preprocess licensed regional extracts and elevation grids
 into versioned vector and height tiles. Serve through a controlled origin and

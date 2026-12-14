@@ -3,6 +3,10 @@ import { regions } from './geo'
 import GameScene from './components/GameScene'
 import { home, search, region, type Region } from './geo'
 import { elevation } from './terrain'
+import {
+  selectProvider,
+  type RenderingMode,
+} from './providers'
 
 const MapScene = lazy(() => import('./components/MapScene'))
 export default function App() {
@@ -10,6 +14,7 @@ export default function App() {
   const [world, setWorld] = useState<Region>()
   const [query, setQuery] = useState({ text: home.name })
   const [message, setMessage] = useState('Loading region…')
+  const [mode, setMode] = useState<RenderingMode>('auto')
   useEffect(() => {
     const request = new AbortController()
     const signal = request.signal
@@ -66,16 +71,49 @@ export default function App() {
       ))}
     </div>
   )
+  const modeSelector = (
+    <div className="mt-5 max-w-xl">
+      <p className="mb-2 text-xs uppercase tracking-widest">Geography renderer</p>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Rendering mode">
+        {(
+          [
+            ['auto', 'Auto'],
+            ['photorealistic', 'Photoreal 3D'],
+            ['satellite', 'Satellite + DEM'],
+            ['standard', 'Standard map'],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            className="rounded-full border border-white/35 px-3 py-1.5 text-sm aria-pressed:bg-amber-300 aria-pressed:text-slate-950"
+            aria-pressed={mode === value}
+            onClick={() => setMode(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <button
+        className="mt-2 text-xs underline"
+        onClick={() => setQuery({ text: '50.0890, 14.4196' })}
+      >
+        Prague coverage test location
+      </button>
+    </div>
+  )
+  const selection = world ? selectProvider(mode, world.place) : undefined
   return (
     <div className="h-dvh bg-slate-900 text-white">
-      {world && streaming ? (
+      {world && streaming && selection ? (
         <Suspense fallback={<p>Loading map renderer…</p>}>
           <MapScene
-            key={[world.place.lat, world.place.lon].join(',')}
+            key={[world.place.lat, world.place.lon, selection.provider.id].join(',')}
             world={world}
+            selection={selection}
             menu={
               <>
                 {selector}
+                {modeSelector}
                 {searchForm}
               </>
             }
@@ -92,6 +130,7 @@ export default function App() {
           searchForm={
             <>
               {searchForm}
+              {modeSelector}
               <button
                 className="mt-2 self-start underline"
                 onClick={() => setStreaming(true)}
@@ -106,6 +145,7 @@ export default function App() {
         <div className="grid h-full place-content-center">
           <h1 className="text-5xl">SkyRoam</h1>
           {selector}
+          {modeSelector}
           {searchForm}
           <p role="status">{message}</p>
         </div>

@@ -110,7 +110,12 @@ export function terrain(
   plane.computeVertexNormals()
   const tile = new T.Mesh(
     plane,
-    new T.MeshStandardMaterial({ vertexColors: true, map }),
+    new T.MeshStandardMaterial({
+      vertexColors: true,
+      map,
+      roughness: 0.93,
+      metalness: 0,
+    }),
   )
   tile.receiveShadow = true
   return tile
@@ -150,7 +155,10 @@ export function landCover(
   ) {
     for (let col = from; col < to; col++) {
       const k = 4 * (row * n + col)
-      const scale = stripes && col % 6 === 0 ? 0.8 : 1
+      const hash =
+        (Math.imul(col + 13, 73856093) ^ Math.imul(row + 29, 19349663)) >>> 0
+      const grain = (((hash >>> 9) & 31) / 31 - 0.5) * 0.1
+      const scale = (stripes && col % 6 === 0 ? 0.78 : 1) + grain
       bytes[k] = (color >> 16) * scale
       bytes[k + 1] = ((color >> 8) & 255) * scale
       bytes[k + 2] = (color & 255) * scale

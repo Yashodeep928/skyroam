@@ -36,8 +36,19 @@ const items = features({
 })
 assert.ok(items.length > 1000)
 const city = generate(items, () => 0)
-assert.ok(city.getObjectByName('windows') && city.getObjectByName('#737982'))
+assert.ok(city.getObjectByName('facade') && city.getObjectByName('asphalt'))
+assert.equal(city.getObjectByName('facade').material.isShaderMaterial, true)
+assert.ok(city.getObjectByName('asphalt').material.map)
 assert.ok(Math.abs(height({ 'building:levels': '3' }) - 9.6) < 1e-6)
+import { maharashtraProfile } from '../src/regionalScenery.ts'
+assert.deepEqual(
+  maharashtraProfile({ building: 'house' }, 42),
+  maharashtraProfile({ building: 'house' }, 42),
+)
+assert.equal(
+  maharashtraProfile({ amenity: 'hospital' }, 5).kind,
+  'hospital',
+)
 dispose(city)
 import { terrain, sample } from '../src/terrain.ts'
 const bytes = new Uint8ClampedArray(256 * 256 * 4)
@@ -112,8 +123,8 @@ const pond = landCover(
   10,
   10,
 )
-assert.equal(pond.image.data[0], 0x38)
-assert.equal(pond.image.data[4 * 55], 0x8b)
+assert.ok(pond.image.data[0] >= 50 && pond.image.data[0] <= 62)
+assert.ok(pond.image.data[4 * 55] >= 130 && pond.image.data[4 * 55] <= 148)
 pond.dispose()
 import { region } from '../src/geo.ts'
 const savedFetch = globalThis.fetch
@@ -187,13 +198,18 @@ for (const place of regions) {
               f.path[b].clone().sub(f.path[a]).cross(p.clone().sub(f.path[a]))
             return side(a, b) >= 0 && side(b, c) >= 0 && side(c, a) >= 0
           })
-          assert.equal(map.image.data[4 * (128 * j + i)] === 0x38, covered)
+          assert.equal(map.image.data[4 * (128 * j + i)] < 90, covered)
         }
       map.dispose()
       continue
     }
     const group = generate([f], () => 0)
-    const mesh = group.children[0]
+    const mesh =
+      kind === 'road' || kind === 'rail'
+        ? group.children.find((child) =>
+            ['asphalt', 'dirt', 'road-concrete', 'railbed'].includes(child.name),
+          )
+        : group.children[0]
     const pos = mesh.geometry.attributes.position
     if (
       kind === 'building' ||
@@ -220,6 +236,13 @@ for (const place of regions) {
     loaded.update(new Vector3(), new Vector3(), 2, () => 0, list)
   assert.equal(loaded.failed, false)
   assert.equal(loaded.active.size, 25)
+loaded.setBaseline(true)
+let baselineMaterial
+loaded.root.traverse((object) => {
+  if (!baselineMaterial && object.material?.userData?.proceduralMap)
+    baselineMaterial = object.material
+})
+assert.equal(baselineMaterial?.map, null)
   loaded.dispose()
 }
 console.log('Regional OSM checks passed')
@@ -232,3 +255,16 @@ assert.equal(cameraAngles(1, 359, 45, 0, 0.5).bearing, 0)
 assert.equal(cameraAngles(0, 0, 45, 1, 1).pitch, 80)
 assert.equal(cameraAngles(0, 0, 45, -Math.PI / 2, 1).pitch, 5)
 console.log('Streaming position and camera checks passed')
+
+import { selectProvider } from '../src/providers.ts'
+assert.equal(selectProvider('standard', home).provider.id, 'openstreetmap')
+const indiaPhoto = selectProvider('photorealistic', home)
+assert.equal(indiaPhoto.provider.id, 'openstreetmap')
+assert.match(indiaPhoto.notice, /no photorealistic mesh coverage in India/)
+const missingSatellite = selectProvider('satellite', home)
+assert.equal(missingSatellite.provider.id, 'satellite-terrain')
+assert.match(
+  missingSatellite.notice,
+  /VITE_MAPTILER_API_KEY/,
+)
+console.log('Geographical provider fallback checks passed')

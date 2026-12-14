@@ -27,6 +27,7 @@ export const defaults = {
   ambient: 0.45,
   mute: false,
   quality: 1.5,
+  sceneryQuality: 'High',
   range: 3,
 }
 export type Settings = typeof defaults
@@ -188,18 +189,24 @@ export class Environment {
     this.drops.geometry.setDrawRange(0, count * 2)
     city.traverse((obj) => {
       if (!(obj instanceof T.Mesh)) return
-      if (obj.name === 'windows' || obj.name === 'lights') {
+      if (obj.name === 'facade' && obj.material instanceof T.ShaderMaterial) {
+        obj.material.uniforms.night.value = this.night
+        obj.material.uniforms.rain.value = this.rain
+      }
+      if (obj.name === 'lights' && obj.material instanceof T.MeshStandardMaterial) {
         obj.material.emissive
           .set(0xffbc64)
-          .multiplyScalar(
-            this.night * (obj.name === 'lights' ? 2 : 0.65 + this.urban * 0.35),
-          )
+          .multiplyScalar(this.night * 2)
       }
       if (obj.name === 'trees')
         obj.position.x = Math.sin(this.elapsed * 2) * dx * 0.015
       if (obj.name === 'water')
         obj.position.y = Math.sin(this.elapsed * (1 + this.wind * 0.1)) * 0.05
-      obj.material.roughness = 1 - this.rain * 0.65
+      if (obj.material instanceof T.MeshStandardMaterial)
+        obj.material.roughness = Math.max(
+          0.2,
+          obj.material.roughness - this.rain * 0.08,
+        )
     })
   }
   dispose() {

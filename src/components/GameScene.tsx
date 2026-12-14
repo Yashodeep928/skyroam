@@ -33,6 +33,8 @@ export default function GameScene({
   const [settings] = useState(() => ({ ...defaults }))
   const [labels, setLabels] = useState(false)
   const [compare, setCompare] = useState(false)
+  const [baseline, setBaseline] = useState(false)
+  const baselineRef = useRef(false)
   const overlay = useRef<HTMLCanvasElement>(null)
   const [player] = useState(() => new Player())
   const hud = useRef<HTMLDivElement>(null)
@@ -53,6 +55,11 @@ export default function GameScene({
   }
   const containerRef = useRef<HTMLDivElement>(null)
   const controlsRef = useRef<OrbitControls | null>(null)
+
+  function toggleBaseline(value = !baselineRef.current) {
+    baselineRef.current = value
+    setBaseline(value)
+  }
 
   function resetCamera() {
     const controls = controlsRef.current
@@ -79,7 +86,10 @@ export default function GameScene({
 
     const renderer = new THREE.WebGLRenderer({ antialias: true })
     renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFShadowMap
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.05
     container.appendChild(renderer.domElement)
 
     function resize() {
@@ -179,6 +189,7 @@ export default function GameScene({
         if (e.code === 'KeyU') setHidden((v) => !v)
         if (e.code === 'KeyL') setLabels((v) => !v)
         if (e.code === 'KeyM') setCompare((v) => !v)
+        if (e.code === 'KeyB') toggleBaseline()
         if (e.code === 'KeyV' && player.mode === 0)
           renderer.domElement.requestPointerLock()?.catch(() => {})
       },
@@ -213,7 +224,13 @@ export default function GameScene({
         settings.range,
         floor,
         items,
+        settings.sceneryQuality === 'High'
+          ? 2
+          : settings.sceneryQuality === 'Medium'
+            ? 1
+            : 0,
       )
+      chunks.setBaseline(baselineRef.current)
       character.update(
         player,
         dt,
@@ -261,6 +278,7 @@ export default function GameScene({
         scene,
         city,
       )
+      chunks.materials.update(environment.night, environment.rain)
       const { x, y, z } = player.position
       const agl = y - floor(x, z)
       if (audio && player.active)
@@ -309,6 +327,9 @@ export default function GameScene({
             ' (simulated)   ' +
             modes[player.mode] +
             (player.hover ? ' · Hover' : ''),
+          baselineRef.current
+            ? 'Map-style baseline · B to show enhanced scenery'
+            : 'Enhanced Maharashtra scenery · B for baseline',
           chunks.failed
             ? 'Some geometry unavailable'
             : chunks.queue.length
@@ -412,7 +433,7 @@ export default function GameScene({
             Pause · P
           </button>
           <p className="absolute bottom-2">
-            V camera · L labels · M source map · U hide
+            V camera · B baseline · L labels · M source map · U hide
           </p>
         </div>
       )}
@@ -461,6 +482,14 @@ export default function GameScene({
               onChange={(e) => setCompare(e.target.checked)}
             />{' '}
             Compare OSM geometry · M
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={baseline}
+              onChange={(e) => toggleBaseline(e.target.checked)}
+            />{' '}
+            Map-style material/geometry baseline · B
           </label>
           <Options
             p={player}

@@ -3,6 +3,10 @@ import type {
   LayerSpecification,
   ExpressionSpecification,
 } from 'maplibre-gl'
+import {
+  satelliteProvider,
+  type GeographicalRenderingProvider,
+} from './providers'
 
 const roads: ExpressionSpecification = [
   'match',
@@ -21,12 +25,25 @@ const roads: ExpressionSpecification = [
   3,
   5,
 ]
-export function flightStyle(): StyleSpecification {
+export function flightStyle(
+  provider: GeographicalRenderingProvider,
+): StyleSpecification {
+  const satellite = provider.mode === 'satellite'
+  const buildingHeight: ExpressionSpecification = [
+    'max',
+    1,
+    [
+      'to-number',
+      ['get', 'render_height'],
+      ['get', 'height'],
+      ['*', 3.2, ['to-number', ['get', 'building:levels'], 2.5]],
+    ],
+  ]
   const layers: LayerSpecification[] = [
     {
       id: 'ground',
       type: 'background',
-      paint: { 'background-color': '#a4b47d' },
+      paint: { 'background-color': satellite ? '#05070a' : '#a4b47d' },
     },
     {
       id: 'districts',
@@ -151,23 +168,61 @@ export function flightStyle(): StyleSpecification {
           0,
           ['to-number', ['get', 'render_min_height'], 0],
         ],
-        'fill-extrusion-height': [
-          'max',
-          1,
-          [
-            'to-number',
-            ['get', 'render_height'],
-            ['get', 'height'],
-            ['*', 3.2, ['to-number', ['get', 'building:levels'], 2.5]],
-          ],
-        ],
+        'fill-extrusion-height': buildingHeight,
         'fill-extrusion-vertical-gradient': true,
       },
     },
+    {
+      id: 'building-roofs',
+      type: 'fill-extrusion',
+      source: 'osm',
+      'source-layer': 'building',
+      minzoom: 13,
+      paint: {
+        'fill-extrusion-color': [
+          'match',
+          ['get', 'class'],
+          'industrial',
+          '#a9a49a',
+          'commercial',
+          '#b9c3c5',
+          '#c9b99b',
+        ],
+        'fill-extrusion-base': [
+          'max',
+          0,
+          ['-', buildingHeight, 0.35],
+        ],
+        'fill-extrusion-height': buildingHeight,
+        'fill-extrusion-vertical-gradient': false,
+      },
+    },
   ]
+  if (satellite) {
+    layers.splice(1, 0, {
+      id: 'satellite-imagery',
+      type: 'raster',
+      source: 'imagery',
+      paint: { 'raster-fade-duration': 250, 'raster-saturation': -0.08 },
+    })
+    // Imagery already contains land, water and roads. Only mapped building
+    // footprints are drawn above it; no opaque vector ground can cover it.
+    for (const id of [
+      'districts',
+      'cover',
+      'parks',
+      'water',
+      'streams',
+      'roads',
+    ]) {
+      const layer = layers.find((item) => item.id === id)
+      if (layer) layer.layout = { ...layer.layout, visibility: 'none' }
+    }
+  }
   return {
     version: 8,
     sources: {
+      ...(satellite ? { imagery: satelliteProvider.rasterSource() } : {}),
       osm: {
         type: 'vector',
         url:

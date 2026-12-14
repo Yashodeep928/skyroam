@@ -93,3 +93,7 @@ data loading. Streaming flight requests additional tiles throughout flight.
 
 Character, weather and audio are procedural. No external models or sound
 recordings were introduced.
+
+Scenery PBR maps and facade patterns are also generated procedurally at runtime;
+no third-party texture, GLB or proprietary simulator asset is included. See
+[SCENERY.md](SCENERY.md) for the actual-versus-estimated distinction.
