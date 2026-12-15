@@ -8,6 +8,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import * as T from 'three'
 import { advance, cameraAngles } from './flightGeo'
 import { flightStyle } from './mapStyle'
+import { maqbara } from './maqbara'
 import { Player, bindInput } from './Player'
 import { Character } from './Character'
 import { Ambience } from './Audio'
@@ -55,6 +56,12 @@ export function mountFlight(
   const env = new Environment(scene)
   scene.background = null
   scene.add(character.model)
+  const landmarks = [maqbara].map((site) => ({
+    site,
+    center: MercatorCoordinate.fromLngLat([site.lon, site.lat]),
+    model: undefined as T.Group | undefined,
+    elevation: 0,
+  }))
   const empty = new T.Group()
   const items = features(world)
   let previousSky = ''
@@ -107,6 +114,24 @@ export function mountFlight(
         ground,
       )
       const unit = anchor.meterInMercatorCoordinateUnits()
+      for (const entry of landmarks) {
+        const { site, center } = entry
+        const x = (center.x - anchor.x) / unit,
+          z = (center.y - anchor.y) / unit
+        if (Math.hypot(x, z) > 2500) {
+          if (entry.model) entry.model.visible = false
+          continue
+        }
+        if (!entry.model) {
+          entry.model = site.build()
+          entry.model.rotation.y = site.yaw
+          scene.add(entry.model)
+        }
+        entry.elevation =
+          map.queryTerrainElevation([site.lon, site.lat]) || entry.elevation
+        entry.model.visible = true
+        entry.model.position.set(x, (entry.elevation || ground) - ground, z)
+      }
       const model = new T.Matrix4()
         .makeTranslation(anchor.x, anchor.y, anchor.z)
         .scale(new T.Vector3(unit, -unit, unit))
@@ -404,6 +429,7 @@ export function mountFlight(
       audio?.dispose()
       env.dispose()
       dispose(character.model)
+      for (const entry of landmarks) if (entry.model) dispose(entry.model)
     },
   }
 }

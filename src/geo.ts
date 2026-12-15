@@ -84,6 +84,8 @@ export async function search(
   signal: AbortSignal,
 ): Promise<Place> {
   const key = text.trim().toLowerCase()
+  if (key === 'bibi ka maqbara')
+    return { name: 'Bibi Ka Maqbara', lat: 19.90038, lon: 75.32005 }
   if (!key || key === home.name.toLowerCase() || key === 'aurangabad')
     return home
   const preset = regions.find((r) => r.name.toLowerCase() === key)
