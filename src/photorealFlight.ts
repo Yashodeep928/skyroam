@@ -225,6 +225,8 @@ export function mountPhotorealFlight(
         imageryReady: Boolean(tiles.visibleTiles.size),
         terrainReady: Boolean(tiles.visibleTiles.size),
         lastError: failed,
+        buildingRenderer: 'Google photorealistic mesh',
+        detailedBuildingCount: tiles.visibleTiles.size,
       })
       const credits = tiles
         .getAttributions()
@@ -271,6 +273,9 @@ export function mountPhotorealFlight(
       started = false
     },
     resize,
+    toggleBuildings() {
+      return true
+    },
     dispose() {
       cancelAnimationFrame(frame)
       input.abort()

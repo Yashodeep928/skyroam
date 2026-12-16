@@ -9,12 +9,18 @@ type Surface = {
 }
 
 const surfaces: Record<string, Surface> = {
-  'plaster-cream': { color: 0xd8c9aa, roughness: 0.88, grain: 13 },
-  'plaster-sand': { color: 0xc5a77e, roughness: 0.92, grain: 17 },
-  concrete: { color: 0xaaa89f, roughness: 0.94, grain: 9 },
+  'plaster-cream': { color: 0xe6dfca, roughness: 0.88, grain: 13 },
+  'plaster-off-white': { color: 0xeeece4, roughness: 0.9, grain: 8 },
+  'plaster-sand': { color: 0xd9c09d, roughness: 0.92, grain: 17 },
+  'plaster-pink': { color: 0xd1a49e, roughness: 0.9, grain: 12 },
+  'plaster-blue': { color: 0xa5b9c6, roughness: 0.88, grain: 10 },
+  'plaster-green': { color: 0xb9bf9c, roughness: 0.91, grain: 12 },
+  'weathered-plaster': { color: 0xb3a99a, roughness: 0.97, grain: 28 },
+  concrete: { color: 0xb4b3ad, roughness: 0.94, grain: 9 },
   brick: { color: 0x985f45, roughness: 0.9, grain: 20, lines: 8 },
   stone: { color: 0x887d68, roughness: 0.96, grain: 27, lines: 12 },
-  terracotta: { color: 0x914d32, roughness: 0.86, grain: 12, lines: 6 },
+  basalt: { color: 0x595955, roughness: 0.98, grain: 24, lines: 12 },
+  terracotta: { color: 0xa55d42, roughness: 0.86, grain: 12, lines: 6 },
   cement: { color: 0x96918a, roughness: 0.95, grain: 8 },
   'corrugated-metal': {
     color: 0x777d7c,
@@ -22,6 +28,8 @@ const surfaces: Record<string, Surface> = {
     metalness: 0.55,
     lines: 4,
   },
+  aluminium: { color: 0x737e87, roughness: 0.38, metalness: 0.72, lines: 8 },
+  glass: { color: 0x6f8d9b, roughness: 0.22, metalness: 0.12, grain: 2 },
   asphalt: { color: 0x3f4547, roughness: 0.9, grain: 24 },
   'road-concrete': { color: 0x9d9990, roughness: 0.91, grain: 10 },
   dirt: { color: 0x9d7c55, roughness: 1, grain: 28 },
@@ -71,17 +79,21 @@ function facadeMaterial() {
     fog: true,
     polygonOffset: true,
     polygonOffsetFactor: -1,
-    uniforms: {
-      night: { value: 0 },
-      rain: { value: 0 },
-      warmMix: { value: 0.58 },
-    },
+    uniforms: T.UniformsUtils.merge([
+      T.UniformsLib.fog,
+      {
+        night: { value: 0 },
+        rain: { value: 0 },
+        warmMix: { value: 0.58 },
+      },
+    ]),
     vertexShader: `
       varying vec2 vUv;
       #include <fog_pars_vertex>
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }
     `,

@@ -13,10 +13,11 @@ import { Character } from './Character'
 import { Ambience } from './Audio'
 import { Environment, type Settings } from './Environment'
 import { projection, type Region } from './geo'
-import { dispose, features } from './world'
+import { building, dispose, features, generate } from './world'
 import { surroundings } from './registry'
 import type { GeographicalRenderingProvider } from './providers'
 import type { DiagnosticsReporter, FlightDiagnostics } from './diagnostics'
+import { SceneryMaterialLibrary } from './sceneryMaterials'
 
 export function mountFlight(
   container: HTMLDivElement,
@@ -57,6 +58,11 @@ export function mountFlight(
   scene.add(character.model)
   const empty = new T.Group()
   const items = features(world)
+  const buildingItems = items.filter((item) => building(item.t))
+  const buildingMaterials = new SceneryMaterialLibrary()
+  let detailedBuildings: T.Group | undefined
+  let detailedReplacementActive = false
+  let improvedBuildings = true
   let previousSky = ''
   const origin = projection(world.place)
   let near = surroundings(items, 0, 0)
@@ -142,6 +148,10 @@ export function mountFlight(
       imageryReady: satellite && map.isSourceLoaded('imagery'),
       terrainReady: map.isSourceLoaded('heights') && elevationReady,
       lastError,
+      buildingRenderer: detailedReplacementActive
+        ? 'Three.js procedural LOD'
+        : 'MapLibre OSM placeholders',
+      detailedBuildingCount: detailedBuildings ? buildingItems.length : 0,
     }
   }
   map.on('error', (event) => {
@@ -151,12 +161,91 @@ export function mountFlight(
     if (!started) report('Geographical tile request failed: ' + lastError)
   })
   map.on('sourcedata', (e) => {
+    if (e.sourceId === 'heights' && map.isSourceLoaded('heights'))
+      prepareDetailedBuildings()
     if (!e.tile) return
     if (e.sourceId === 'osm') vectorTiles++
     if (e.sourceId === 'imagery') imageryTiles++
-    if (e.sourceId === 'heights') terrainTiles++
+    if (e.sourceId === 'heights') {
+      terrainTiles++
+    }
   })
   map.on('idle', () => reportDiagnostics(diagnostics()))
+  function prepareDetailedBuildings() {
+    if (detailedBuildings || !map.isSourceLoaded('heights')) return
+    try {
+      const floorCache = new Map<string, number>()
+      const terrainFloor = (x: number, z: number) => {
+        const key = `${Math.round(x / 4)},${Math.round(z / 4)}`
+        const cached = floorCache.get(key)
+        if (cached !== undefined) return cached
+        const point = origin.geo(x, z)
+        const value =
+          map.queryTerrainElevation([point.lon, point.lat]) ??
+          world.floor?.(x, z) ??
+          0
+        floorCache.set(key, value)
+        return value
+      }
+      const near = buildingItems.filter((item) => item.center.length() <= 480)
+      const medium = buildingItems.filter(
+        (item) => item.center.length() > 480 && item.center.length() <= 900,
+      )
+      const far = buildingItems.filter((item) => item.center.length() > 900)
+      detailedBuildings = new T.Group()
+      detailedBuildings.name = 'sambhajinagar-detailed-buildings'
+      detailedBuildings.add(
+        generate(near, terrainFloor, buildingItems, 2, 7, buildingMaterials),
+        generate(medium, terrainFloor, buildingItems, 1, 7, buildingMaterials),
+        generate(far, terrainFloor, buildingItems, 0, 7, buildingMaterials),
+      )
+      detailedBuildings.userData.source = 'OSM footprints'
+      detailedBuildings.userData.detailCounts = {
+        near: near.length,
+        medium: medium.length,
+        far: far.length,
+      }
+      scene.add(detailedBuildings)
+      // Hide placeholders only while the custom flight layer is rendering.
+      if (started) {
+        // The custom layer's Mercator anchor is already placed at `ground`.
+        // Building vertices contain absolute DEM elevations, so convert them
+        // back to anchor-relative metres instead of adding elevation twice.
+        detailedBuildings.position.y = -ground
+        setDetailedReplacement(true)
+      }
+    } catch (error) {
+      detailedBuildings = undefined
+      map.setLayoutProperty('buildings', 'visibility', 'visible')
+      if (map.getLayer('building-roofs'))
+        map.setLayoutProperty('building-roofs', 'visibility', 'visible')
+      lastError =
+        error instanceof Error ? error.message : 'Detailed building generation failed'
+    }
+  }
+  map.on('idle', prepareDetailedBuildings)
+  function setBuildingPlaceholders(visible: boolean) {
+    map.setLayoutProperty('buildings', 'visibility', visible ? 'visible' : 'none')
+    if (map.getLayer('building-roofs'))
+      map.setLayoutProperty(
+        'building-roofs',
+        'visibility',
+        visible ? 'visible' : 'none',
+      )
+  }
+  function setDetailedReplacement(active: boolean) {
+    if (!detailedBuildings || detailedReplacementActive === active) return
+    detailedReplacementActive = active
+    detailedBuildings.visible = active
+    setBuildingPlaceholders(!active)
+  }
+  function toggleBuildings() {
+    improvedBuildings = !improvedBuildings
+    setDetailedReplacement(improvedBuildings)
+    reportDiagnostics(diagnostics())
+    map.triggerRepaint()
+    return improvedBuildings
+  }
   map.on('style.load', () => {
     if (!map.getLayer(layer.id)) map.addLayer(layer)
   })
@@ -187,6 +276,9 @@ export function mountFlight(
       if (!player.active || e.repeat) return
       if (e.code === 'Escape' || e.code === 'KeyP') stop()
       if (e.code === 'KeyV' && player.mode > 1) player.mode = 0
+      if (e.code === 'KeyB' && detailedBuildings) {
+        toggleBuildings()
+      }
     },
     opts,
   )
@@ -220,6 +312,15 @@ export function mountFlight(
         player.position.y += dem - ground
       ground = dem
       elevationReady = true
+    }
+    if (detailedBuildings) {
+      // X/Z follow the moving geographic anchor. Y removes the anchor's
+      // absolute elevation because generated building geometry already uses
+      // absolute DEM heights.
+      detailedBuildings.position.set(-local.x, -ground, -local.z)
+      setDetailedReplacement(
+        improvedBuildings && Math.hypot(local.x, local.z) <= 1050,
+      )
     }
     player.position.y = Math.max(player.position.y, ground + 1.2)
     const agl = player.position.y - ground
@@ -319,6 +420,9 @@ export function mountFlight(
             ':' +
             String(Math.floor((settings.time % 1) * 60)).padStart(2, '0'),
           provider.label + ' · ' + provider.geometry,
+          detailedBuildings
+            ? `${buildingItems.length} OSM buildings · ${detailedReplacementActive ? 'improved procedural LOD' : 'original MapLibre placeholders'} · B compare`
+            : 'OSM building placeholders · detailed geometry loading',
           failedRequests
             ? `${failedRequests} geographical request(s) failed · no fictional fallback`
             : !(vectorTiles || imageryTiles)
@@ -332,6 +436,7 @@ export function mountFlight(
     env.urban = near.city
     env.nature = near.trees
     env.update(dt, new T.Vector3(0, agl, 0), settings, scene, empty)
+    buildingMaterials.update(env.night, env.rain)
     audio?.update(player, agl, near, env, settings)
     if (now - lastColor > 500 && map.getLayer('buildings')) {
       lastColor = now
@@ -371,6 +476,10 @@ export function mountFlight(
     start() {
       map.setCenterClampedToGround(false)
       started = player.active = true
+      if (detailedBuildings) {
+        detailedBuildings.position.y = -ground
+        setDetailedReplacement(true)
+      }
       last = performance.now()
       if (window.AudioContext) {
         audio ??= new Ambience()
@@ -384,6 +493,7 @@ export function mountFlight(
     preview() {
       reset()
       started = false
+      setDetailedReplacement(false)
       canvas.style.filter = ''
       map.setCenterClampedToGround(true)
       map.jumpTo({
@@ -396,13 +506,17 @@ export function mountFlight(
     resize() {
       map.setPixelRatio(Math.min(devicePixelRatio, settings.quality))
     },
+    toggleBuildings,
     dispose() {
       input.abort()
       map.off('render', update)
+      map.off('idle', prepareDetailedBuildings)
       map.remove()
       renderer?.dispose()
       audio?.dispose()
       env.dispose()
+      buildingMaterials.dispose()
+      if (detailedBuildings) dispose(detailedBuildings)
       dispose(character.model)
     },
   }

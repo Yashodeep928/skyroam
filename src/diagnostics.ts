@@ -12,6 +12,8 @@ export type FlightDiagnostics = {
   imageryReady: boolean
   terrainReady: boolean
   lastError: string
+  buildingRenderer: string
+  detailedBuildingCount: number
 }
 
 export type DiagnosticsReporter = (value: FlightDiagnostics) => void

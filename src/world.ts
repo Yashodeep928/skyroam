@@ -5,6 +5,7 @@ import { projection, type Region } from './geo.ts'
 import { classify, inside as within, surfaceColors } from './registry.ts'
 import { maharashtraProfile, featureSeed } from './regionalScenery.ts'
 import { SceneryMaterialLibrary } from './sceneryMaterials.ts'
+import { buildingOverrideRegistry } from './buildingOverrides.ts'
 export type Tags = Record<string, string>
 type Path = T.Vector2[]
 export type Feature = {
@@ -188,9 +189,23 @@ export function generate(
       continue
     }
     if (closed(path) && building(t)) {
-      const profile = maharashtraProfile(t, id)
       const shape = new T.Shape(path)
       shape.holes = holes.map((h) => new T.Path(h))
+      const bounds = new T.Box2().setFromPoints(path)
+      const size = bounds.getSize(new T.Vector2())
+      const profile = maharashtraProfile(t, id, {
+        area: Math.abs(T.ShapeUtils.area(path)),
+        width: Math.min(size.x, size.y),
+        depth: Math.max(size.x, size.y),
+      })
+      const override = buildingOverrideRegistry.get(id)
+      if (override) {
+        const model = override.build({ id, t, path, holes, center }, floor)
+        model.userData.buildingEvidence = override.evidence
+        model.userData.referenceUrls = override.referenceUrls
+        group.add(model)
+        continue
+      }
       const base = floor(center.x, center.y)
       const bottom = Number(t.min_height) || 0
       const top = Math.max(bottom + 1, Math.min(900, height(t, defaultHeight)))
@@ -252,7 +267,7 @@ export function generate(
         )
         roof.computeVertexNormals()
         batch(profile.roof, roof)
-      } else if (detail > 0)
+      } else
         batch(
           profile.roof,
           new T.ShapeGeometry(shape)
@@ -283,6 +298,18 @@ export function generate(
           ),
         )
       }
+      if (!rise && detail === 2 && profile.stairHeadroom) {
+        const w = Math.min(3.2, Math.max(1.8, size.x * 0.22))
+        const d = Math.min(3.8, Math.max(2.2, size.y * 0.24))
+        batch(
+          profile.wall,
+          new T.BoxGeometry(w, 2.35, d).translate(
+            center.x + size.x * 0.16,
+            high + top + 1.2,
+            center.y + size.y * 0.12,
+          ),
+        )
+      }
       if (detail === 2)
         for (let i = 1; i < path.length; i++) {
           const a = path[i - 1],
@@ -301,13 +328,24 @@ export function generate(
                 ),
             )
           for (let h = bottom + 2.45; h < eaves - 0.5; h += 3.2) {
-            if (t.building === 'apartments' && h > 4 && len > 5 && i === 1)
+            if (profile.balconies && h > 4 && len > 5 && i === 1) {
               batch(
-                '#b9b3a7',
+                'cement',
                 new T.BoxGeometry(3, 0.2, 1.9)
                   .rotateY(yaw)
                   .translate((a.x + b.x) / 2, high + h - 1, (a.y + b.y) / 2),
               )
+              batch(
+                'metal',
+                new T.BoxGeometry(3, 0.72, 0.06)
+                  .rotateY(yaw)
+                  .translate(
+                    (a.x + b.x) / 2 + (0.92 * (b.y - a.y)) / len,
+                    high + h - 0.6,
+                    (a.y + b.y) / 2 - (0.92 * (b.x - a.x)) / len,
+                  ),
+              )
+            }
             if (len < 2) continue
             const window = new T.PlaneGeometry(len * 0.78, 1).rotateY(
               -Math.atan2(b.y - a.y, b.x - a.x),
@@ -336,7 +374,51 @@ export function generate(
                 (a.y + b.y) / 2 - (0.05 * (b.x - a.x)) / len,
               ),
               )
+              if (profile.sunshades && h > bottom + 2.5)
+                batch(
+                  'cement',
+                  new T.BoxGeometry(Math.min(len * 0.82, 3.2), 0.12, 0.55)
+                    .rotateY(yaw)
+                    .translate(
+                      (a.x + b.x) / 2 + (0.27 * (b.y - a.y)) / len,
+                      high + h + 0.68,
+                      (a.y + b.y) / 2 - (0.27 * (b.x - a.x)) / len,
+                    ),
+                )
           }
+          if (i === 1 && profile.shopfront && len > 4 && !bottom) {
+            batch(
+              profile.kind === 'old-city-mixed' ? 'corrugated-metal' : 'glass',
+              new T.BoxGeometry(Math.min(len * 0.72, 7), 2.45, 0.12)
+                .rotateY(yaw)
+                .translate(
+                  (a.x + b.x) / 2 + (0.07 * (b.y - a.y)) / len,
+                  high + 1.35,
+                  (a.y + b.y) / 2 - (0.07 * (b.x - a.x)) / len,
+                ),
+            )
+            batch(
+              'aluminium',
+              new T.BoxGeometry(Math.min(len * 0.78, 7.5), 0.62, 0.22)
+                .rotateY(yaw)
+                .translate(
+                  (a.x + b.x) / 2 + (0.13 * (b.y - a.y)) / len,
+                  high + 3.05,
+                  (a.y + b.y) / 2 - (0.13 * (b.x - a.x)) / len,
+                ),
+            )
+          }
+          if (i === 1 && profile.kind === 'industrial' && len > 8 && !bottom)
+            batch(
+              'corrugated-metal',
+              new T.BoxGeometry(Math.min(len * 0.45, 7), 4.2, 0.16)
+                .rotateY(yaw)
+                .translate(
+                  (a.x + b.x) / 2 + (0.09 * (b.y - a.y)) / len,
+                  high + 2.1,
+                  (a.y + b.y) / 2 - (0.09 * (b.x - a.x)) / len,
+                ),
+            )
         }
     } else if (
       kind === 'road' ||

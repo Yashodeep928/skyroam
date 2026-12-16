@@ -47,7 +47,16 @@ assert.deepEqual(
 )
 assert.equal(
   maharashtraProfile({ amenity: 'hospital' }, 5).kind,
-  'hospital',
+  'institutional',
+)
+assert.equal(
+  maharashtraProfile({ building: 'warehouse', 'roof:shape': 'gabled' }, 6).kind,
+  'industrial',
+)
+assert.equal(
+  maharashtraProfile({ building: 'apartments', 'building:levels': '5' }, 7)
+    .evidence.height,
+  'osm',
 )
 dispose(city)
 import { terrain, sample } from '../src/terrain.ts'

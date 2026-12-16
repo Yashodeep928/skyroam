@@ -31,6 +31,7 @@ export default function MapScene({
   const [screen, setScreen] = useState<'start' | 'flight' | 'pause'>('start')
   const [status, setStatus] = useState('')
   const [hidden, hide] = useState(false)
+  const [improvedBuildings, setImprovedBuildings] = useState(true)
   const [diagnostics, setDiagnostics] = useState<FlightDiagnostics>(() => ({
     imageryProvider: selection.provider.label,
     terrainProvider: 'Loading real DEM…',
@@ -47,6 +48,8 @@ export default function MapScene({
     imageryReady: false,
     terrainReady: false,
     lastError: '',
+    buildingRenderer: 'MapLibre OSM placeholders',
+    detailedBuildingCount: 0,
   }))
   useEffect(() => {
     const provider = selection.provider
@@ -138,8 +141,17 @@ export default function MapScene({
           >
             Pause · P
           </button>
+          <button
+            className="pointer-events-auto absolute top-12 right-0 rounded-full bg-black/65 px-4 py-2"
+            onClick={() => {
+              const improved = flight.current?.toggleBuildings()
+              if (improved !== undefined) setImprovedBuildings(improved)
+            }}
+          >
+            Buildings: {improvedBuildings ? 'Improved' : 'Original'} · B
+          </button>
           <p className="absolute bottom-5">
-            Space / Ctrl altitude · Shift boost · V camera · H hover · U hide
+            Space / Ctrl altitude · Shift boost · V camera · B buildings · H hover · U hide
           </p>
         </div>
       )}
@@ -169,6 +181,14 @@ export default function MapScene({
               }
             >
               Fullscreen
+            </button>
+            <button
+              onClick={() => {
+                const improved = flight.current?.toggleBuildings()
+                if (improved !== undefined) setImprovedBuildings(improved)
+              }}
+            >
+              Compare buildings: {improvedBuildings ? 'improved' : 'original'}
             </button>
           </div>
           <Options
@@ -206,6 +226,8 @@ export default function MapScene({
             Photoreal mesh: {' '}
             {diagnostics.photorealisticAvailable ? 'available' : 'not available'}
           </p>
+          <p>Buildings: {diagnostics.buildingRenderer}</p>
+          <p>Detailed OSM buildings: {diagnostics.detailedBuildingCount}</p>
           {diagnostics.lastError && (
             <p className="mt-1 text-red-300">Last error: {diagnostics.lastError}</p>
           )}
