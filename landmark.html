@@ -1,0 +1,34 @@
+<!doctype html>
+<style>
+  body {
+    margin: 0;
+  }
+</style>
+<script type="module">
+  import * as T from 'three'
+  import { buildMaqbara } from './src/maqbara.ts'
+  const s = new T.Scene(),
+    r = new T.WebGLRenderer({ antialias: true })
+  document.body.append(r.domElement)
+  r.setSize(1200, 800)
+  s.background = new T.Color(0x92bddc)
+  const sun = new T.DirectionalLight(0xfff7ea, 2)
+  sun.position.set(60, 80, 40)
+  s.add(buildMaqbara(), sun, new T.HemisphereLight(0xeaf5ff, 0xffdfcc, 1.58))
+  r.setScissorTest(true)
+  ;[
+    [0, 3, 160, 16, 24],
+    [50, 11, 135, 16, 30],
+    [100, 83, 77, 9, 40],
+    [0, 7, 39, 17, 41],
+  ].forEach(([x, y, z, h, f], i) => {
+    const c = new T.PerspectiveCamera(f, 1.5, 0.1, 500)
+    c.position.set(x, y, z)
+    c.lookAt(0, h, 0)
+    const a = (i % 2) * 600,
+      b = i < 2 ? 400 : 0
+    r.setViewport(a, b, 600, 400)
+    r.setScissor(a, b, 600, 400)
+    r.render(s, c)
+  })
+</script>

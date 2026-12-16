@@ -188,16 +188,39 @@ export function flightStyle(
           '#b9c3c5',
           '#c9b99b',
         ],
-        'fill-extrusion-base': [
-          'max',
-          0,
-          ['-', buildingHeight, 0.35],
-        ],
+        'fill-extrusion-base': ['max', 0, ['-', buildingHeight, 0.35]],
         'fill-extrusion-height': buildingHeight,
         'fill-extrusion-vertical-gradient': false,
       },
     },
   ]
+  // The five mapped dome ways sit entirely inside this envelope. Keep
+  // the adjacent mosque and access structures outside the exclusion.
+  for (const layer of layers) {
+    if (
+      layer.type === 'fill-extrusion' &&
+      layer['source-layer'] === 'building'
+    ) {
+      layer.filter = [
+        '!',
+        [
+          'within',
+          {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [75.32008, 19.9013],
+                [75.32038, 19.9013],
+                [75.32038, 19.90159],
+                [75.32008, 19.90159],
+                [75.32008, 19.9013],
+              ],
+            ],
+          },
+        ],
+      ]
+    }
+  }
   if (satellite) {
     layers.splice(1, 0, {
       id: 'satellite-imagery',
