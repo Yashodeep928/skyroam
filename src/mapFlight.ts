@@ -110,6 +110,11 @@ export function mountFlight(
         context: gl as WebGL2RenderingContext,
       })
       renderer.autoClear = false
+      renderer.shadowMap.enabled = true
+      renderer.shadowMap.type = T.PCFSoftShadowMap
+      renderer.outputColorSpace = T.SRGBColorSpace
+      renderer.toneMapping = T.ACESFilmicToneMapping
+      renderer.toneMappingExposure = 1.02
     },
     render(_, args) {
       if (!renderer || !started) return
@@ -212,20 +217,27 @@ export function mountFlight(
         floorCache.set(key, value)
         return value
       }
-      const near = buildingItems.filter((item) => item.center.length() <= 480)
+      // First prove the expensive architectural treatment in one bounded,
+      // real neighbourhood. Wider rings retain the cheaper city-scale LODs.
+      const showcase = buildingItems.filter((item) => item.center.length() <= 240)
+      const near = buildingItems.filter(
+        (item) => item.center.length() > 240 && item.center.length() <= 520,
+      )
       const medium = buildingItems.filter(
-        (item) => item.center.length() > 480 && item.center.length() <= 900,
+        (item) => item.center.length() > 520 && item.center.length() <= 900,
       )
       const far = buildingItems.filter((item) => item.center.length() > 900)
       detailedBuildings = new T.Group()
       detailedBuildings.name = 'sambhajinagar-detailed-buildings'
       detailedBuildings.add(
-        generate(near, terrainFloor, buildingItems, 2, 7, buildingMaterials),
-        generate(medium, terrainFloor, buildingItems, 1, 7, buildingMaterials),
-        generate(far, terrainFloor, buildingItems, 0, 7, buildingMaterials),
+        generate(showcase, terrainFloor, items, 3, 7, buildingMaterials),
+        generate(near, terrainFloor, items, 2, 7, buildingMaterials),
+        generate(medium, terrainFloor, items, 1, 7, buildingMaterials),
+        generate(far, terrainFloor, items, 0, 7, buildingMaterials),
       )
       detailedBuildings.userData.source = 'OSM footprints'
       detailedBuildings.userData.detailCounts = {
+        showcase: showcase.length,
         near: near.length,
         medium: medium.length,
         far: far.length,

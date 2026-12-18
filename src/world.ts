@@ -138,6 +138,35 @@ export function generate(
     if (!batches.has(name)) batches.set(name, [])
     batches.get(name)!.push(geometry)
   }
+  const roadPaths = all
+    .filter((feature) => classify(feature.t, feature.path.length === 1) === 'road')
+    .map((feature) => feature.path)
+  function segmentDistance(point: T.Vector2, a: T.Vector2, b: T.Vector2) {
+    const segment = b.clone().sub(a)
+    const amount = segment.lengthSq()
+      ? T.MathUtils.clamp(point.clone().sub(a).dot(segment) / segment.lengthSq(), 0, 1)
+      : 0
+    return point.distanceTo(a.clone().addScaledVector(segment, amount))
+  }
+  function streetEdge(path: Path) {
+    let selected = 1,
+      best = Infinity
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1],
+        b = path[i]
+      if (a.distanceTo(b) < 2) continue
+      const midpoint = a.clone().lerp(b, 0.5)
+      let distance = Infinity
+      for (const road of roadPaths)
+        for (let j = 1; j < road.length; j++)
+          distance = Math.min(distance, segmentDistance(midpoint, road[j - 1], road[j]))
+      if (distance < best) {
+        selected = i
+        best = distance
+      }
+    }
+    return selected
+  }
   const trees: T.Vector2[] = []
   for (const { id, t, path, holes, center } of items) {
     const kind = classify(t, path.length === 1)
@@ -198,6 +227,7 @@ export function generate(
         width: Math.min(size.x, size.y),
         depth: Math.max(size.x, size.y),
       })
+      const frontEdge = detail >= 2 ? streetEdge(path) : 1
       const override = buildingOverrideRegistry.get(id)
       if (override) {
         const model = override.build({ id, t, path, holes, center }, floor)
@@ -274,7 +304,7 @@ export function generate(
             .rotateX(Math.PI / 2)
             .translate(0, high + top + 0.04, 0),
         )
-      if (!rise && detail === 2 && profile.parapet)
+      if (!rise && detail >= 2 && profile.parapet)
         for (let i = 1; i < path.length; i++) {
           const a = path[i - 1],
             b = path[i],
@@ -287,7 +317,7 @@ export function generate(
               .translate((a.x + b.x) / 2, high + top + 0.37, (a.y + b.y) / 2),
           )
         }
-      if (!rise && detail === 2 && profile.waterTank) {
+      if (!rise && detail >= 2 && profile.waterTank) {
         const tankHeight = 1.5 + (featureSeed(id) % 4) * 0.15
         batch(
           '#384d57',
@@ -297,8 +327,18 @@ export function generate(
             center.y,
           ),
         )
+        if (detail === 3)
+          for (const offset of [-0.35, 0, 0.35])
+            batch(
+              'metal',
+              new T.CylinderGeometry(0.82, 0.82, 0.045, 12).translate(
+                center.x,
+                high + top + tankHeight / 2 + 0.12 + offset,
+                center.y,
+              ),
+            )
       }
-      if (!rise && detail === 2 && profile.stairHeadroom) {
+      if (!rise && detail >= 2 && profile.stairHeadroom) {
         const w = Math.min(3.2, Math.max(1.8, size.x * 0.22))
         const d = Math.min(3.8, Math.max(2.2, size.y * 0.24))
         batch(
@@ -309,14 +349,26 @@ export function generate(
             center.y + size.y * 0.12,
           ),
         )
+        if (detail === 3)
+          batch(
+            'cement',
+            new T.BoxGeometry(w + 0.18, 0.12, d + 0.18).translate(
+              center.x + size.x * 0.16,
+              high + top + 2.42,
+              center.y + size.y * 0.12,
+            ),
+          )
       }
-      if (detail === 2)
+      if (detail >= 2)
         for (let i = 1; i < path.length; i++) {
           const a = path[i - 1],
             b = path[i],
             len = a.distanceTo(b)
           const yaw = -Math.atan2(b.y - a.y, b.x - a.x)
-          if (i === 1 && len > 2 && !bottom)
+          const nx = (b.y - a.y) / len,
+            nz = -(b.x - a.x) / len
+          const wallFloor = floor((a.x + b.x) / 2, (a.y + b.y) / 2)
+          if (i === frontEdge && len > 2 && !bottom)
             batch(
               '#584539',
               new T.BoxGeometry(1.1, 2.2, 0.18)
@@ -327,24 +379,67 @@ export function generate(
                   (a.y + b.y) / 2,
                 ),
             )
+          if (detail === 3 && i === frontEdge && len > 3) {
+            const serviceHeight = Math.max(2.4, eaves - bottom - 0.35)
+            batch(
+              'drain-pipe',
+              new T.CylinderGeometry(0.055, 0.065, serviceHeight, 6).translate(
+                a.x + nx * 0.12,
+                wallFloor + bottom + serviceHeight / 2,
+                a.y + nz * 0.12,
+              ),
+            )
+            if ((featureSeed(id) >>> 4) % 3 === 0)
+              batch(
+                'metal',
+                new T.CylinderGeometry(0.025, 0.025, serviceHeight * 0.72, 5).translate(
+                  b.x - (b.x - a.x) * 0.14 + nx * 0.1,
+                  wallFloor + bottom + serviceHeight * 0.38,
+                  b.y - (b.y - a.y) * 0.14 + nz * 0.1,
+                ),
+              )
+          }
           for (let h = bottom + 2.45; h < eaves - 0.5; h += 3.2) {
-            if (profile.balconies && h > 4 && len > 5 && i === 1) {
+            if (profile.balconies && h > 4 && len > 5 && i === frontEdge) {
               batch(
                 'cement',
                 new T.BoxGeometry(3, 0.2, 1.9)
                   .rotateY(yaw)
                   .translate((a.x + b.x) / 2, high + h - 1, (a.y + b.y) / 2),
               )
-              batch(
-                'metal',
-                new T.BoxGeometry(3, 0.72, 0.06)
-                  .rotateY(yaw)
-                  .translate(
-                    (a.x + b.x) / 2 + (0.92 * (b.y - a.y)) / len,
-                    high + h - 0.6,
-                    (a.y + b.y) / 2 - (0.92 * (b.x - a.x)) / len,
-                  ),
-              )
+              if (detail === 3) {
+                batch(
+                  'metal',
+                  new T.BoxGeometry(3, 0.065, 0.065)
+                    .rotateY(yaw)
+                    .translate(
+                      (a.x + b.x) / 2 + nx * 0.92,
+                      high + h - 0.26,
+                      (a.y + b.y) / 2 + nz * 0.92,
+                    ),
+                )
+                for (let rail = -2; rail <= 2; rail++)
+                  batch(
+                    'metal',
+                    new T.BoxGeometry(0.055, 0.68, 0.055)
+                      .rotateY(yaw)
+                      .translate(
+                        (a.x + b.x) / 2 + ((b.x - a.x) * rail) / 12 + nx * 0.92,
+                        high + h - 0.6,
+                        (a.y + b.y) / 2 + ((b.y - a.y) * rail) / 12 + nz * 0.92,
+                      ),
+                  )
+              } else
+                batch(
+                  'metal',
+                  new T.BoxGeometry(3, 0.72, 0.06)
+                    .rotateY(yaw)
+                    .translate(
+                      (a.x + b.x) / 2 + nx * 0.92,
+                      high + h - 0.6,
+                      (a.y + b.y) / 2 + nz * 0.92,
+                    ),
+                )
             }
             if (len < 2) continue
             const window = new T.PlaneGeometry(len * 0.78, 1).rotateY(
@@ -374,6 +469,45 @@ export function generate(
                 (a.y + b.y) / 2 - (0.05 * (b.x - a.x)) / len,
               ),
               )
+              if (detail === 3) {
+                batch(
+                  'cement',
+                  new T.BoxGeometry(Math.min(len * 0.8, 3.1), 0.09, 0.18)
+                    .rotateY(yaw)
+                    .translate(
+                      (a.x + b.x) / 2 + nx * 0.09,
+                      high + h - 0.56,
+                      (a.y + b.y) / 2 + nz * 0.09,
+                    ),
+                )
+                if (
+                  i === frontEdge &&
+                  h > 3 &&
+                  ((featureSeed(id) + Math.round(h * 10)) % 4 === 0)
+                ) {
+                  const along = ((featureSeed(id) >>> 8) % 3 - 1) * Math.min(1.25, len * 0.18)
+                  batch(
+                    'ac-unit',
+                    new T.BoxGeometry(0.92, 0.62, 0.38)
+                      .rotateY(yaw)
+                      .translate(
+                        (a.x + b.x) / 2 + ((b.x - a.x) * along) / len + nx * 0.25,
+                        high + h - 0.88,
+                        (a.y + b.y) / 2 + ((b.y - a.y) * along) / len + nz * 0.25,
+                      ),
+                  )
+                  batch(
+                    'metal',
+                    new T.BoxGeometry(0.55, 0.34, 0.025)
+                      .rotateY(yaw)
+                      .translate(
+                        (a.x + b.x) / 2 + ((b.x - a.x) * along) / len + nx * 0.46,
+                        high + h - 0.88,
+                        (a.y + b.y) / 2 + ((b.y - a.y) * along) / len + nz * 0.46,
+                      ),
+                  )
+                }
+              }
               if (profile.sunshades && h > bottom + 2.5)
                 batch(
                   'cement',
@@ -386,7 +520,7 @@ export function generate(
                     ),
                 )
           }
-          if (i === 1 && profile.shopfront && len > 4 && !bottom) {
+          if (i === frontEdge && profile.shopfront && len > 4 && !bottom) {
             batch(
               profile.kind === 'old-city-mixed' ? 'corrugated-metal' : 'glass',
               new T.BoxGeometry(Math.min(len * 0.72, 7), 2.45, 0.12)
@@ -408,7 +542,7 @@ export function generate(
                 ),
             )
           }
-          if (i === 1 && profile.kind === 'industrial' && len > 8 && !bottom)
+          if (i === frontEdge && profile.kind === 'industrial' && len > 8 && !bottom)
             batch(
               'corrugated-metal',
               new T.BoxGeometry(Math.min(len * 0.45, 7), 4.2, 0.16)
@@ -612,7 +746,7 @@ export function generate(
             : materials.surface(name)
     const mesh = new T.Mesh(geometry, material)
     mesh.userData.sharedMaterial = name !== 'lights' && name !== 'water'
-    mesh.castShadow = detail === 2 && !['asphalt', 'road-concrete', 'dirt', 'water', 'facade'].includes(name)
+    mesh.castShadow = detail >= 2 && !['asphalt', 'road-concrete', 'dirt', 'water', 'facade'].includes(name)
     mesh.receiveShadow = true
     mesh.name = name
     group.add(mesh)
@@ -688,10 +822,10 @@ export function generate(
         ),
       )
     })
-    foliage.castShadow = detail === 2
+    foliage.castShadow = detail >= 2
     foliage.userData.sharedMaterial = true
     foliage.name = 'trees'
-    trunks.castShadow = detail === 2
+    trunks.castShadow = detail >= 2
     trunks.userData.sharedMaterial = true
     trunks.name = 'tree-trunks'
     group.add(trunks, foliage)

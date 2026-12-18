@@ -49,6 +49,12 @@ The classifier does not assign a style solely from a neighbourhood name.
 - [Prozone Phase 2](https://knsarchitects.com/projects/prozone-aurangabad-phase-2/)
 - [Architecture in Chhatrapati Sambhajinagar](https://www.sahapedia.org/architecture-chhatrapati-sambhajinagar)
 - [The City of Gates](https://www.sahapedia.org/city-gates)
+- [After Rain Alley process and iteration archive](https://github.com/Frednlo/after-rain-alley)
+- [Aurangabad Smart City parking/street study](https://aurangabadsmartcity.in/assets/career/060622_final_draft_policy_%282%29.pdf): CIDCO/TV Centre street widths, G+1 origins, common G+3 additions and mixed commercial frontage.
+- [CIDCO N4 bungalow reference](https://bvproperty.in/property/bungalow-for-sale-in-cidco-n4/): compact multi-level plaster house, terrace, grills, gate and incremental massing; visual study only.
+- [CIDCO N6 row-house reference](https://bvproperty.in/property/na-44-cidco-house-for-sale-at-mgm-hospital-n-6-aurangabad/): narrow two-storey frontage, exterior stair, balcony rail and exposed utility wiring; visual study only.
+- [Garkheda house reference](https://www.realestateindia.com/property-detail/5bkh-individual-houses-villas-for-sale-in-garkheda-aurangabad-2400-sq-ft-2-50-cr-1001471.htm): muted plaster, boundary wall, shaded entrance and upper balconies; visual study only.
+- [Garkheda apartment reference](https://buildersandprojects.com/projects/divine-park-aurangabad-garkheda-maharashtra-maharashtra/): repeated rectangular balconies, grills and restrained white/grey exterior; visual study only.
 
 Reusable landmark photography identified but not bundled:
 

@@ -37,8 +37,12 @@ const items = features({
 assert.ok(items.length > 1000)
 const city = generate(items, () => 0)
 assert.ok(city.getObjectByName('facade') && city.getObjectByName('asphalt'))
-assert.equal(city.getObjectByName('facade').material.isShaderMaterial, true)
+assert.equal(city.getObjectByName('facade').material.isMeshStandardMaterial, true)
+assert.ok(city.getObjectByName('facade').material.roughnessMap)
+assert.ok(city.getObjectByName('facade').material.emissiveMap)
 assert.ok(city.getObjectByName('asphalt').material.map)
+assert.ok(city.getObjectByName('asphalt').material.normalMap)
+assert.ok(city.getObjectByName('asphalt').material.roughnessMap)
 assert.ok(Math.abs(height({ 'building:levels': '3' }) - 9.6) < 1e-6)
 import { maharashtraProfile } from '../src/regionalScenery.ts'
 assert.deepEqual(
